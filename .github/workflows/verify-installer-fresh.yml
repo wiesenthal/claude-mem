@@ -1,0 +1,79 @@
+name: Windows first installation without Bun
+on:
+  push:
+    branches: ['codex/verify-installer-fresh-f84429db']
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'wiesenthal/claude-mem'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: npm run check:postinstall-allowlist
+      - name: Pack the reviewed candidate in a separate prefix
+        shell: pwsh
+        run: |
+          $pkg = (npm pack --silent | Select-Object -Last 1).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:RUNNER_TEMP 'fresh-package'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          npm install (Join-Path $PWD $pkg) --prefix $prefix --ignore-scripts --no-fund --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install for a new user with no discoverable Bun and verify the local worker
+        shell: pwsh
+        env:
+          CLAUDE_MEM_AUTO_UPDATE: 'false'
+          CLAUDE_MEM_WORKER_PORT: '39271'
+          CLAUDE_MEM_WORKER_HOST: '127.0.0.1'
+          CLAUDE_MEM_TELEMETRY: '0'
+          DO_NOT_TRACK: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fresh = Join-Path $env:RUNNER_TEMP 'fresh-profile'
+          $env:USERPROFILE = $fresh
+          $env:HOME = $fresh
+          $env:LOCALAPPDATA = Join-Path $fresh 'AppData\Local'
+          $env:APPDATA = Join-Path $fresh 'AppData\Roaming'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fresh '.claude'
+          $env:CLAUDE_MEM_DATA_DIR = Join-Path $fresh '.claude-mem'
+          $env:CLAUDE_MEM_ENV_FILE = Join-Path $env:CLAUDE_MEM_DATA_DIR '.env'
+          Remove-Item Env:BUN_INSTALL -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:APPDATA,$env:CLAUDE_CONFIG_DIR,$env:CLAUDE_MEM_DATA_DIR | Out-Null
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'bun.exe')) }) -join ';'
+          Set-Location $fresh
+          if (Get-Command bun -ErrorAction SilentlyContinue) { throw 'Bun was already installed' }
+          $cli = Join-Path $env:RUNNER_TEMP 'fresh-package\node_modules\claude-mem\dist\npx-cli\index.js'
+          if (!(Test-Path $cli)) { throw 'Missing packed CLI' }
+          $runtime = Join-Path $fresh '.bun\bin\bun.exe'
+          if (Test-Path $runtime) { throw 'Profile already has a runtime' }
+          foreach ($attempt in 1,2) {
+            Write-Host "Running deferred setup, attempt $attempt"
+            node $cli install --setup defer --runtime worker
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!(Test-Path $runtime)) { throw 'New user did not receive Bun' }
+            & $runtime --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $state = Get-Content (Join-Path $env:CLAUDE_MEM_DATA_DIR 'setup-state.json') -Raw | ConvertFrom-Json
+            if ($state.install.status -ne 'waiting') { throw 'Missing pending setup' }
+            $health = Invoke-WebRequest 'http://127.0.0.1:39271/api/health' -TimeoutSec 15
+            if ($health.StatusCode -ne 200) { throw 'Worker did not respond' }
+            $page = Invoke-WebRequest 'http://127.0.0.1:39271/?setup=1' -TimeoutSec 15
+            if ($page.StatusCode -ne 200 -or !$page.Content) { throw 'Setup page failed to load' }
+            Write-Host 'Verified pending setup state, worker health and setup page'
+          }
