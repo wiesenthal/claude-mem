@@ -1,4 +1,4 @@
-name: Windows first installation without Bun
+name: Published 17.20.9 Windows install and reinstall
 on:
   push:
     branches: ['codex/verify-installer-fresh-f84429db']
@@ -14,26 +14,21 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.4.4
-      - run: npm install --ignore-scripts --no-audit --no-fund
-      - run: npm run build
-      - run: npm run check:postinstall-allowlist
-      - name: Pack the reviewed candidate in a separate prefix
+      - name: Verify the npm artifact and install it under an isolated prefix
         shell: pwsh
         run: |
-          $pkg = (npm pack --silent | Select-Object -Last 1).Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.20.9.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.20.9.tgz' -OutFile $pkg -TimeoutSec 60
+          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
+          if ($digest -cne 'sha512-WBTJwXXQolFMQTVuBPHTyGZr/zWFSWA6GzHHRoWbmkgZ+ZekAdeBDg939yeSB045lnFb8YxfrqBmdMbaUXSahA==') { throw 'Unexpected artifact' }
+          Write-Host 'Verified npm 17.20.9 integrity'
           $prefix = Join-Path $env:RUNNER_TEMP 'fresh-package'
           New-Item -ItemType Directory -Path $prefix | Out-Null
-          npm install (Join-Path $PWD $pkg) --prefix $prefix --ignore-scripts --no-fund --no-audit
+          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install for a new user with no discoverable Bun and verify the local worker
         shell: pwsh
@@ -64,6 +59,7 @@ jobs:
           if (Test-Path $runtime) { throw 'Profile already has a runtime' }
           foreach ($attempt in 1,2) {
             Write-Host "Running deferred setup, attempt $attempt"
+            $clock = [Diagnostics.Stopwatch]::StartNew()
             node $cli install --setup defer --runtime worker
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (!(Test-Path $runtime)) { throw 'New user did not receive Bun' }
@@ -73,7 +69,10 @@ jobs:
             if ($state.install.status -ne 'waiting') { throw 'Missing pending setup' }
             $health = Invoke-WebRequest 'http://127.0.0.1:39271/api/health' -TimeoutSec 15
             if ($health.StatusCode -ne 200) { throw 'Worker did not respond' }
+            if (($health.Content | ConvertFrom-Json).version -ne '17.20.9') { throw 'Wrong running version' }
             $page = Invoke-WebRequest 'http://127.0.0.1:39271/?setup=1' -TimeoutSec 15
             if ($page.StatusCode -ne 200 -or !$page.Content) { throw 'Setup page failed to load' }
-            Write-Host 'Verified pending setup state, worker health and setup page'
+            if ($clock.Elapsed.TotalMinutes -gt 10) { throw 'Setup took more than 10 minutes' }
+            Write-Host ('Setup elapsed seconds ' + [math]::Round($clock.Elapsed.TotalSeconds, 2))
+            Write-Host 'Verified pending setup, running worker 17.20.9 and local setup page'
           }
