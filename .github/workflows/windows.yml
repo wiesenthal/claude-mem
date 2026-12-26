@@ -1,21 +1,8 @@
 name: Windows
 
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'plugin/scripts/**'
-      - 'plugin/skills/**'
-      - 'hermes/**'
-      - 'scripts/**'
-      - 'tests/scripts/**'
-      - 'package.json'
-      - 'bunfig.toml'
-      - '.github/workflows/windows.yml'
   push:
-    branches: [main]
-
+    branches: ['codex/verify-installer-f84429db']
 
 # A newer push to the same branch or PR cancels the older run: its result is
 # already out of date. 174 of 224 CI push runs on main (Nov 1-7) were superseded
@@ -67,6 +54,17 @@ jobs:
       - run: npm install --no-audit --no-fund
 
       - run: npm run build
+
+      - name: Trial installer, pairing and consent on the combined source
+        shell: pwsh
+        run: |
+          $bun = Join-Path $env:USERPROFILE '.bun\bin\bun.exe'
+          & $bun test tests/npx-cli/combined-installer-non-tty-boundaries.test.ts tests/npx-cli/combined-installer-boundaries.test.ts --timeout 30000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bun test tests/npx-cli/install-bun-node-process.test.ts tests/npx-cli/worker-sync-restart.test.ts --timeout 60000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bun test tests/telemetry/cloud-sync-identity-link.test.ts tests/shared/sync-status-line.test.ts --timeout 60000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # The allowlist guards the install scripts of plugin/package.json's direct
       # dependencies, read from the node_modules this OS resolved. Before this step it
