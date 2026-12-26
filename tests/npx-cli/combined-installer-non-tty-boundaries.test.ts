@@ -331,8 +331,15 @@ describe('installer terminal worker outcome telemetry', () => {
       const capture = spyOn(cliTelemetry, 'captureCliEvent').mockResolvedValue(undefined);
       const oldExitCode = process.exitCode;
       const oldAutoUpdate = process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE;
-      if (autoUpdate) process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE = '1';
-      else delete process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE;
+      if (autoUpdate) {
+        process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE = '1';
+        // The updater verifies the staged source before attempting a worker start.
+        const plugin = join(packageRoot, 'plugin');
+        mkdirSync(join(plugin, 'scripts'), { recursive: true });
+        writeFileSync(join(plugin, 'scripts', 'worker-service.cjs'), 'module.exports = {};');
+        writeFileSync(join(plugin, 'package.json'), JSON.stringify({ version: packageVersion }));
+        installDependencies = async () => {};
+      } else delete process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE;
       process.exitCode = 0;
       try {
         // Update keeps the configured provider and ensures an existing install
@@ -353,7 +360,7 @@ describe('installer terminal worker outcome telemetry', () => {
         } else {
           expect(start).toHaveBeenCalledTimes(1);
           expect(http).toHaveBeenCalled();
-          expect(terminal[0]).toEqual(['install_failed', expect.objectContaining({ error_category: 'worker-start-failed', phase: 'worker-start' }), { person: true }]);
+          expect(terminal[0]).toEqual(['install_failed', expect.objectContaining({ error_category: 'worker-start-failed', phase: 'worker-start', is_update: true }), { person: true }]);
           expect(process.exitCode).toBe(1);
         }
       } finally {
@@ -361,6 +368,11 @@ describe('installer terminal worker outcome telemetry', () => {
         process.exitCode = oldExitCode ?? 0;
         if (oldAutoUpdate === undefined) delete process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE;
         else process.env.CLAUDE_MEM_INSTALL_RUN_BY_AUTO_UPDATE = oldAutoUpdate;
+        if (autoUpdate) {
+          installDependencies = undefined;
+          rmSync(join(packageRoot, 'plugin', 'scripts'), { recursive: true, force: true });
+          rmSync(join(packageRoot, 'plugin', 'package.json'), { force: true });
+        }
         capture.mockRestore();
         stop.mockRestore();
         start.mockRestore();
@@ -378,6 +390,9 @@ describe('installer setup worker outcome telemetry', () => {
       document.env.CLAUDE_MEM_WORKER_URL = '';
       writeFileSync(settingsPath, JSON.stringify(document));
       mkdirSync(join(packageRoot, 'plugin', 'skills'), { recursive: true });
+      const manifest = join(installPaths.marketplaceDirectory(), 'plugin', '.claude-plugin', 'plugin.json');
+      const priorManifest = existsSync(manifest) ? readFileSync(manifest) : null;
+      rmSync(manifest, { force: true });
       const statePath = join(data, 'setup-state.json');
       const previousState = existsSync(statePath) ? readFileSync(statePath) : null;
       rmSync(statePath, { force: true });
@@ -397,7 +412,7 @@ describe('installer setup worker outcome telemetry', () => {
         expect(start).toHaveBeenCalledTimes(1);
         const terminal = capture.mock.calls.filter(([event]) => event === 'install_failed' || event === 'install_completed');
         expect(terminal).toEqual([['install_failed', expect.objectContaining({
-          error_category: 'worker-start-failed', phase: 'worker-start',
+          error_category: 'worker-start-failed', phase: 'worker-start', is_update: false,
         }), { person: true }]]);
         expect(http).not.toHaveBeenCalled();
       } finally {
@@ -405,6 +420,8 @@ describe('installer setup worker outcome telemetry', () => {
         capture.mockRestore();
         stop.mockRestore();
         start.mockRestore();
+        if (priorManifest) writeFileSync(manifest, priorManifest);
+        else rmSync(manifest, { force: true });
         if (previousState) writeFileSync(statePath, previousState);
         else rmSync(statePath, { force: true });
       }

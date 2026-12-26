@@ -3819,7 +3819,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
       // --no-auto-start skips the start on purpose; that run leaves the worker to the caller.
       log.error('Setup is saved, but the worker did not start, so the setup page is not available. Run npx claude-mem doctor, then retry npx claude-mem install --setup defer.');
       process.exitCode = 1;
-      await captureInstallWorkerStartFailed();
+      await captureInstallWorkerStartFailed(alreadyInstalled);
       return;
     }
     log.info(`Installed. Setup is waiting at http://127.0.0.1:${getSetting('CLAUDE_MEM_WORKER_PORT')}/?setup=1`);
@@ -3911,7 +3911,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
         },
       }]);
       if ((workerStartResult as WorkerStartResult) === 'dead') {
-        await captureInstallWorkerStartFailed();
+        await captureInstallWorkerStartFailed(alreadyInstalled);
         throw new Error('The setup page needs the worker, which did not start. Run npx claude-mem doctor, then retry npx claude-mem install.');
       } else {
         browserOutcome = await runBrowserSetup({
@@ -4339,7 +4339,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
   // The terminal already declared this install failed and set a nonzero exit code.
   // Do not also emit a successful completion (which hides it in ID-level funnels).
   if (workerFailedToStart) {
-    await captureInstallWorkerStartFailed();
+    await captureInstallWorkerStartFailed(alreadyInstalled);
     return;
   }
   await captureInstallCompleted({
@@ -4375,9 +4375,10 @@ export async function captureInstallCompleted(properties: Record<string, unknown
  * (shared/auto-update-install-run.ts).
  */
 /** A bounded category, no boot log, path or customer data. Same consent and update guards. */
-async function captureInstallWorkerStartFailed(): Promise<void> {
+async function captureInstallWorkerStartFailed(alreadyInstalled: boolean): Promise<void> {
   await captureInstallFailed({
     error_category: WORKER_START_FAILURE_CATEGORY,
+    is_update: alreadyInstalled,
     phase: 'worker-start',
     interactive: isInteractive,
     install_method: detectInstallMethod(),
