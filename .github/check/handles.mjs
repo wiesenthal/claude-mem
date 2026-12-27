@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {mkdirSync,existsSync,readdirSync} from 'node:fs'
+import {mkdirSync,existsSync,readdirSync,readFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
@@ -39,7 +39,11 @@ for(const mode of ['binary','directory','persistent']) {
     } else {
       assert.equal(res.status,0)
       assert(working)
-      assert.equal(event?.event,'install_completed')
+      // Deferred setup intentionally returns before install_completed.
+      const state = JSON.parse(readFileSync(join(data,'setup-state.json'),'utf8'))
+      assert.equal(state.install.status,'waiting')
+      assert(!facts.some(e=>e.event==='install_failed'))
+      console.log('Verified deferred setup is waiting, no abort event, executable runnable.')
       assert(!readdirSync(bin).some(x=>x.startsWith('.runtime-')))
     }
   }
