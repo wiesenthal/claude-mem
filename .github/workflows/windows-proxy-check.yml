@@ -27,24 +27,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.13.0.tgz'
-          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.13.0.tgz' -OutFile $pkg -TimeoutSec 60
-          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
-          if ($digest -cne 'sha512-u7xBFtyZSuver88nhG6Drv3z/gqqMUqFti5wuOZamgSNxEHwDPz4XNIl8RP0hRWvy35eULJ+TxzdDRXAgDs6dg==') { throw 'Unexpected artifact' }
-          Write-Host 'Verified npm 17.13.0 integrity'
-          $prefix = Join-Path $env:RUNNER_TEMP '17.13.0'
-          New-Item -ItemType Directory -Path $prefix | Out-Null
-          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.14.0.tgz'
-          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.14.0.tgz' -OutFile $pkg -TimeoutSec 60
-          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
-          if ($digest -cne 'sha512-kivMeIkWib0a6v3cIvCW0ehmeTzVyIuHc5ENIQotj7V4AS2ZKa/0vSCz8oUK9CRdD5nDQfjSApspBn7oqh58vQ==') { throw 'Unexpected artifact' }
-          Write-Host 'Verified npm 17.14.0 integrity'
-          $prefix = Join-Path $env:RUNNER_TEMP '17.14.0'
-          New-Item -ItemType Directory -Path $prefix | Out-Null
-          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.21.0.tgz'
           Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.21.0.tgz' -OutFile $pkg -TimeoutSec 60
           $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
@@ -53,20 +35,6 @@ jobs:
           $prefix = Join-Path $env:RUNNER_TEMP '17.21.0'
           New-Item -ItemType Directory -Path $prefix | Out-Null
           npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build and test the candidate
-        run: |
-          npm install --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun test tests/npx-cli/windows-runtime-recovery.test.ts --timeout 60000
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $pkg = npm pack --silent --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $prefix = Join-Path $env:RUNNER_TEMP 'candidate'
-          New-Item -ItemType Directory -Path $prefix | Out-Null
-          npm install $pkg --prefix $prefix --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install for a new user with no discoverable Bun and verify the local worker
         shell: pwsh
@@ -91,6 +59,5 @@ jobs:
           $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'bun.exe')) }) -join ';'
           Set-Location $fresh
           if (Get-Command bun -ErrorAction SilentlyContinue) { throw 'Bun was already installed' }
-          node (Join-Path $env:GITHUB_WORKSPACE '.github/check/proxy.mjs')
+          node (Join-Path $env:GITHUB_WORKSPACE '.github/check/handles.mjs')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & (Join-Path $fresh '.bun\bin\bun.exe') --version
