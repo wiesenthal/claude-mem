@@ -27,12 +27,30 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.13.0.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.13.0.tgz' -OutFile $pkg -TimeoutSec 60
+          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
+          if ($digest -cne 'sha512-u7xBFtyZSuver88nhG6Drv3z/gqqMUqFti5wuOZamgSNxEHwDPz4XNIl8RP0hRWvy35eULJ+TxzdDRXAgDs6dg==') { throw 'Unexpected artifact' }
+          Write-Host 'Verified npm 17.13.0 integrity'
+          $prefix = Join-Path $env:RUNNER_TEMP '17.13.0'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.14.0.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.14.0.tgz' -OutFile $pkg -TimeoutSec 60
+          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
+          if ($digest -cne 'sha512-kivMeIkWib0a6v3cIvCW0ehmeTzVyIuHc5ENIQotj7V4AS2ZKa/0vSCz8oUK9CRdD5nDQfjSApspBn7oqh58vQ==') { throw 'Unexpected artifact' }
+          Write-Host 'Verified npm 17.14.0 integrity'
+          $prefix = Join-Path $env:RUNNER_TEMP '17.14.0'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.21.0.tgz'
           Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.21.0.tgz' -OutFile $pkg -TimeoutSec 60
           $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
           if ($digest -cne 'sha512-GtWh4pACHRPNPSobSxpW62XrSdPZH1OVnxtlxfwkt8D4BIh+Ir0WgtWGHdEkfrOkj1Atc4gyE1F+OLVKX/Pybw==') { throw 'Unexpected artifact' }
           Write-Host 'Verified npm 17.21.0 integrity'
-          $prefix = Join-Path $env:RUNNER_TEMP 'published'
+          $prefix = Join-Path $env:RUNNER_TEMP '17.21.0'
           New-Item -ItemType Directory -Path $prefix | Out-Null
           npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

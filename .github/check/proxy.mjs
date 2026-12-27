@@ -35,25 +35,44 @@ async function run(prefix) {
   for (const k in env) if (/^(?:http_proxy|https_proxy|all_proxy|no_proxy|node_options|node_use_env_proxy)$/i.test(k)) delete env[k]
   env.HTTPS_PROXY = 'http://127.0.0.1:' + proxy.address().port
   env.NO_PROXY = 'localhost,127.0.0.1,registry.npmjs.org,.npmjs.org'
+  if (prefix !== 'candidate') {
+    // Log the synthetic abort locally. Keep ingestion pointed at loopback even in debug mode.
+    env.CLAUDE_MEM_TELEMETRY = '1'
+    env.CLAUDE_MEM_TELEMETRY_DEBUG = '1'
+    env.CLAUDE_MEM_TELEMETRY_KEY = 'fixture'
+    env.CLAUDE_MEM_TELEMETRY_HOST = 'http://127.0.0.1:1'
+    env.DO_NOT_TRACK = '0'
+  }
   const child = spawn(process.execPath, ['--require',fileURLToPath(new URL('./direct.cjs',import.meta.url)),cli,'install','--setup','defer','--runtime','worker'], {cwd:fresh, env, stdio:['ignore','pipe','pipe'],timeout:590000})
   let log = ''
   for(const stream of [child.stdout,child.stderr]) stream.on('data', bytes => { log+=bytes })
   const [code] = await once(child,'close')
   console.log('Exit',code,'direct attempts',(log.match(/Fixture denied/g)||[]).length)
   console.log(log.split('\n').filter(line=>/denied direct|Failed to install Bun|fetch failed|install failed|Bun installed|aborted|\[ERROR\]/i.test(line)).slice(0,12).join('\n'))
-  if(code!==0 && prefix!=='published') console.log(log.slice(-1750))
+  if(code!==0 && prefix==='candidate') console.log(log.slice(-1750))
   return {code,log}
 }
 try {
  const bun = join(fresh,'.bun/bin/bun.exe')
  assert(!existsSync(bun))
- const old = await run('published')
- assert.equal(old.code,1)
- assert.match(old.log,/Fixture denied direct connection to github.com/)
- assert.match(old.log,/Failed to install Bun|fetch failed|bun-missing-after-install/i)
- assert(!existsSync(bun))
- assert.equal(seen.length,0)
- console.log('Reproduced 17.21.0 failure before download despite HTTPS_PROXY.')
+ for(const version of ['17.13.0', '17.14.0', '17.21.0']) {
+   const old = await run(version)
+   assert.equal(old.code,1)
+   assert.match(old.log,/Fixture denied direct connection to github.com/)
+   assert.match(old.log,/Failed to install Bun|fetch failed|bun-missing-after-install/i)
+   assert(!existsSync(bun))
+   assert.equal(seen.length,0)
+   const events = old.log.split(/\r?\n/).filter(line => line.includes('[telemetry] {')).map(line => JSON.parse(line.slice(line.indexOf('[telemetry] ')+12)))
+   const abort = events.find(e => e.event==='install_failed')
+   assert(abort,'debug telemetry must include install_failed in '+version)
+   const fields = abort.properties
+   console.log('Observed abort:', fields.version, fields.os, fields.runtime, fields.error_category, fields.stage ?? 'no stage', 'has_update_flag='+('is_update' in fields))
+   assert.equal(fields.version, version)
+   assert.equal(fields.os,'win32')
+   assert.equal(fields.error_category,'bun-missing-after-install')
+   if(version!=='17.13.0') assert.equal(fields.stage, 'runtime_checksum_download')
+   console.log('Reproduced '+version+' failure before download despite HTTPS_PROXY.')
+ }
  for(const iteration of [1,2]) {
    const started = Date.now()
    const candidate = await run('candidate')
