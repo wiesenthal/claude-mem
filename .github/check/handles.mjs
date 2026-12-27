@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
 const hook = fileURLToPath(new URL('./locked.cjs',import.meta.url))
 for(const mode of ['binary','directory']) {
-  for(const prefix of ['17.21.0']) {
+  for(const prefix of ['17.21.0','candidate']) {
     const cli = join(process.env.RUNNER_TEMP,prefix,'node_modules/claude-mem/dist/npx-cli/index.js')
     const home = join(process.env.USERPROFILE, prefix+' '+mode)
     const data = join(home,'.claude-mem')
@@ -27,6 +27,7 @@ for(const mode of ['binary','directory']) {
     console.log('Result',prefix,mode,'exit',res.status,event?.event,event?.properties.error_category,event?.properties.stage,'Bun runs?',working)
     assert(log.includes('Windows actual handle held: '+mode))
     assert(log.includes('Windows rename returned')||log.includes('Windows cleanup returned')||mode==='directory')
+    if(res.status!==0 && prefix==='candidate') console.log(log.split('\n').filter(x=>!x.includes('telemetry')).slice(-18).join('\n'))
     if(prefix==='17.21.0') {
       assert.equal(res.status,1)
       assert.equal(event.properties.error_category,'bun-missing-after-install')
@@ -34,6 +35,7 @@ for(const mode of ['binary','directory']) {
     } else {
       assert.equal(res.status,0)
       assert(working)
+      assert.equal(event?.event,'install_completed')
       assert(!readdirSync(bin).some(x=>x.startsWith('.runtime-')))
     }
   }
