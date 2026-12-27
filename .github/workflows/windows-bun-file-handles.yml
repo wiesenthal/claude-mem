@@ -1,0 +1,79 @@
+name: Windows Bun file handle verification
+on:
+  push:
+    branches: ['codex/windows-lock-check-01a2b610']
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'wiesenthal/claude-mem'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify the npm artifact and install it under an isolated prefix
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'claude-mem-17.21.0.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/claude-mem/-/claude-mem-17.21.0.tgz' -OutFile $pkg -TimeoutSec 60
+          $digest = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($pkg)))
+          if ($digest -cne 'sha512-GtWh4pACHRPNPSobSxpW62XrSdPZH1OVnxtlxfwkt8D4BIh+Ir0WgtWGHdEkfrOkj1Atc4gyE1F+OLVKX/Pybw==') { throw 'Unexpected artifact' }
+          Write-Host 'Verified npm 17.21.0 integrity'
+          $prefix = Join-Path $env:RUNNER_TEMP '17.21.0'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          npm install $pkg --prefix $prefix --ignore-scripts --no-fund --no-audit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and test the candidate
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/npx-cli/windows-runtime-recovery.test.ts --timeout 60000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/setup-runtime.test.ts -t "Windows lock|locked Windows staging" --timeout 60000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pkg = npm pack --silent --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:RUNNER_TEMP 'candidate'
+          New-Item -ItemType Directory -Path $prefix | Out-Null
+          npm install $pkg --prefix $prefix --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise real file and directory handles during installation
+        shell: pwsh
+        env:
+          CLAUDE_MEM_AUTO_UPDATE: 'false'
+          CLAUDE_MEM_WORKER_PORT: '39271'
+          CLAUDE_MEM_WORKER_HOST: '127.0.0.1'
+          CLAUDE_MEM_TELEMETRY: '0'
+          DO_NOT_TRACK: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fresh = Join-Path $env:RUNNER_TEMP 'fresh 用户 profile'
+          $env:USERPROFILE = $fresh
+          $env:HOME = $fresh
+          $env:LOCALAPPDATA = Join-Path $fresh 'AppData\Local'
+          $env:APPDATA = Join-Path $fresh 'AppData\Roaming'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fresh '.claude'
+          $env:CLAUDE_MEM_DATA_DIR = Join-Path $fresh '.claude-mem'
+          $env:CLAUDE_MEM_ENV_FILE = Join-Path $env:CLAUDE_MEM_DATA_DIR '.env'
+          Remove-Item Env:BUN_INSTALL -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:APPDATA,$env:CLAUDE_CONFIG_DIR,$env:CLAUDE_MEM_DATA_DIR | Out-Null
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'bun.exe')) }) -join ';'
+          Set-Location $fresh
+          if (Get-Command bun -ErrorAction SilentlyContinue) { throw 'Bun was already installed' }
+          node (Join-Path $env:GITHUB_WORKSPACE '.github/check/handles.mjs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
